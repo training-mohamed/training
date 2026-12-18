@@ -724,12 +724,16 @@ function pushLayer(kind, id){
   snapSave();
 }
 function ensureEntry(kind, id){
-  var st = history.state;
-  if (st && st.wo){
-    try{ history.replaceState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
-    return;
-  }
-  try{ history.pushState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
+  var payload = { wo:1, k: kind, id: id || null };
+  try{
+    if ((history.state && history.state.wo) || history.length > 1){
+      /* the entry is already there (or there is one behind it): mark it, never add a duplicate */
+      history.replaceState(payload, '');
+      return;
+    }
+    /* single entry in the tab: give back somewhere to land, so it closes the screen instead of the app */
+    history.pushState(payload, '');
+  }catch(e){}
 }
 function popLayer(){
   if (history.state && history.state.wo){

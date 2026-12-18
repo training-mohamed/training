@@ -465,12 +465,12 @@ function render(){
     var y = el('button','btn2 danger','أيوه، ابدأ من الأول');
     y.type='button'; y.onclick = doReset;
     var n = el('button','btn2 ghost','لا، خلاص');
-    n.type='button'; n.onclick = function(){ confirmReset = false; render(); };
+    n.type='button'; n.onclick = function(){ setConfirm(false); };
     rr.appendChild(y); rr.appendChild(n);
     sec3.appendChild(rr);
   } else {
     var r0 = el('button','btn2 ghost','ابدأ الدورة من الأول');
-    r0.type='button'; r0.onclick = function(){ confirmReset = true; render(); };
+    r0.type='button'; r0.onclick = function(){ setConfirm(true); };
     sec3.appendChild(r0);
   }
   app.appendChild(sec3);
@@ -583,6 +583,7 @@ function refreshCounts(){
 }
 
 function doFinish(){
+  var hadConfirm = confirmReset;
   var from = ROT[state.step];
   state.undo = { step: state.step, ticks: state.ticks.slice() };
   var next = (state.step + 1) % ROT.length;
@@ -590,6 +591,7 @@ function doFinish(){
   state.ticks = [];
   flash = { from: from, to: ROT[next], wrapped: next === 0 };
   confirmReset = false;
+  if (hadConfirm) popLayer();
   persist();
   render();
   window.scrollTo(0,0);
@@ -604,6 +606,7 @@ function doUndo(){
   render();
 }
 function doReset(){
+  if (confirmReset) popLayer();
   state.step = 0;
   state.ticks = [];
   state.undo = null;
@@ -617,13 +620,13 @@ function doReset(){
 var dlg = document.createElement('dialog');
 dlg.className = 'dlg';
 document.body.appendChild(dlg);
-function openPreview(id){
+function openPreview(id, restoreView){
   dlg.textContent = '';
   var head = el('div','dlgHead');
   var cl = el('button','close','✕');
   cl.type='button';
   cl.setAttribute('aria-label','اقفل');
-  cl.onclick = function(){ dlg.close(); };
+  cl.onclick = function(){ closePreview(); };
   head.appendChild(cl);
   head.appendChild(el('span','badge sm',id));
   var ht = el('div','headText');
@@ -664,9 +667,17 @@ function openPreview(id){
   dlg.appendChild(list);
   if (typeof dlg.showModal === 'function') { if (!dlg.open) dlg.showModal(); }
   else dlg.setAttribute('open','');
+  if (restoreView){
+    curView = { kind:'preview', id:id };
+    snapSave();
+  } else if (curView.kind !== 'preview' || curView.id !== id){
+    pushLayer('preview', id);
+  } else {
+    snapSave();
+  }
 }
-dlg.addEventListener('cancel', function(e){ e.preventDefault(); dlg.close(); });
-dlg.addEventListener('click', function(e){ if (e.target === dlg) dlg.close(); });
+dlg.addEventListener('cancel', function(e){ e.preventDefault(); closePreview(); });
+dlg.addEventListener('click', function(e){ if (e.target === dlg) closePreview(); });
 
 function paintSaveNote(){
   var n = document.getElementById('saveNote');
@@ -680,6 +691,112 @@ function paintSaveNote(){
   }
 }
 
+/* ---------- back button + resume where he left off ---------- */
+var VIEWKEY = 'workout.view.v1';
+var curView = { kind:'main', id:null };
+var restoringView = false, scrollTimer = null;
+
+function scrollNow(){ return Math.round(window.pageYOffset || document.documentElement.scrollTop || 0); }
+function snapSave(){
+  if (restoringView) return;
+  try{
+    sessionStorage.setItem(VIEWKEY, JSON.stringify({ k: curView.kind, id: curView.id, y: scrollNow(), t: Date.now() }));
+  }catch(e){}
+}
+function snapWrite(y){
+  try{
+    sessionStorage.setItem(VIEWKEY, JSON.stringify({ k: curView.kind, id: curView.id, y: Math.round(y), t: Date.now() }));
+  }catch(e){}
+}
+function snapRead(){
+  try{
+    var raw = sessionStorage.getItem(VIEWKEY);
+    if (!raw) return null;
+    var o = JSON.parse(raw);
+    if (!o || typeof o !== 'object') return null;
+    if (!o.t || (Date.now() - Number(o.t)) > 43200000) return null;
+    return o;
+  }catch(e){ return null; }
+}
+function pushLayer(kind, id){
+  curView = { kind: kind, id: id || null };
+  try{ history.pushState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
+  snapSave();
+}
+function popLayer(){
+  if (history.state && history.state.wo){
+    try{ history.back(); }catch(e){}
+    return true;
+  }
+  return false;
+}
+function toMainView(){
+  curView = { kind:'main', id:null };
+  snapSave();
+}
+function closePreview(){
+  if (!dlg.open) return;
+  if (!popLayer()){ dlg.close(); toMainView(); }
+}
+function setConfirm(v){
+  if (v){
+    if (!confirmReset){ confirmReset = true; render(); pushLayer('confirm', null); }
+  } else if (confirmReset){
+    if (!popLayer()){ confirmReset = false; render(); toMainView(); }
+  }
+}
+window.addEventListener('popstate', function(){
+  if (dlg.open){ dlg.close(); toMainView(); return; }
+  if (confirmReset){ confirmReset = false; render(); toMainView(); return; }
+  snapSave();
+});
+window.addEventListener('scroll', function(){
+  if (restoringView || scrollTimer) return;
+  scrollTimer = setTimeout(function(){ scrollTimer = null; snapSave(); }, 150);
+}, { passive: true });
+window.addEventListener('pagehide', snapSave);
+document.addEventListener('visibilitychange', function(){ if (document.visibilityState === 'hidden') snapSave(); });
+
+function navType(){
+  try{
+    var n = (performance.getEntriesByType && performance.getEntriesByType('navigation')) || [];
+    if (n.length && n[0] && n[0].type) return String(n[0].type);
+    if (performance.navigation) return ['navigate','reload','back_forward'][performance.navigation.type] || 'navigate';
+  }catch(e){}
+  return 'navigate';
+}
+function applyScroll(y){
+  y = Math.round(Number(y) || 0);
+  if (y <= 0){ snapSave(); return; }
+  restoringView = true;
+  try{ window.scrollTo(0, y); }catch(e){}
+  setTimeout(function(){
+    try{ window.scrollTo(0, y); }catch(e){}
+    restoringView = false;
+    snapWrite(y);
+  }, 90);
+}
+function bootRestore(){
+  if (navType() === 'navigate'){ toMainView(); return; }   /* genuine fresh open: start normally */
+  var o = snapRead();
+  if (!o){ toMainView(); return; }
+  var y = Number(o.y) || 0;
+  if (o.k === 'preview' && o.id && S[o.id]){
+    curView = { kind:'preview', id:o.id };
+    openPreview(o.id, true);
+  } else if (o.k === 'confirm'){
+    curView = { kind:'confirm', id:null };
+    confirmReset = true;
+    render();
+  } else {
+    curView = { kind:'main', id:null };
+  }
+  applyScroll(y);
+}
+window.addEventListener('pageshow', function(e){
+  if (e.persisted){ var o = snapRead(); if (o) applyScroll(Number(o.y) || 0); }
+});
+
 /* ---------- boot ---------- */
 if (lsOk()){
   storeMode = 'ls';
@@ -688,6 +805,7 @@ if (lsOk()){
     if (raw) state = sanitize(JSON.parse(raw));
   }catch(e){}
   render();
+  bootRestore();
 } else {
   render();
   idbGet().then(function(raw){
@@ -696,9 +814,11 @@ if (lsOk()){
     }
     storeMode = 'idb';
     render();
+    bootRestore();
   }).catch(function(){
     storeMode = 'none';
     paintSaveNote();
+    bootRestore();
   });
 }
 window.__wo = { get state(){ return state; }, get mode(){ return storeMode; }, split: splitWeight, items: items };

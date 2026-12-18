@@ -723,6 +723,14 @@ function pushLayer(kind, id){
   try{ history.pushState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
   snapSave();
 }
+function ensureEntry(kind, id){
+  var st = history.state;
+  if (st && st.wo){
+    try{ history.replaceState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
+    return;
+  }
+  try{ history.pushState({ wo:1, k: kind, id: id || null }, ''); }catch(e){}
+}
 function popLayer(){
   if (history.state && history.state.wo){
     try{ history.back(); }catch(e){}
@@ -784,10 +792,12 @@ function bootRestore(){
   if (o.k === 'preview' && o.id && S[o.id]){
     curView = { kind:'preview', id:o.id };
     openPreview(o.id, true);
+    ensureEntry('preview', o.id);
   } else if (o.k === 'confirm'){
     curView = { kind:'confirm', id:null };
     confirmReset = true;
     render();
+    ensureEntry('confirm', null);
   } else {
     curView = { kind:'main', id:null };
   }
